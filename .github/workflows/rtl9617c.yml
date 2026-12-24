@@ -4,11 +4,6 @@
 # File: .github/workflows/openwrt-bulder.yml
 # Description: Build OpenWrt using GitHub Actions
 #
-# Copyright (c) 2019-2024 P3TERX <https://p3terx.com>
-#
-# This is free software, licensed under the MIT License.
-# See /LICENSE for more information.
-#
 
 name: RTL9617c Builder
 
@@ -37,142 +32,181 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-    - name: Checkout
-      uses: actions/checkout@main
+      - name: Checkout
+        uses: actions/checkout@main
 
-    - name: Initialization environment
-      env:
-        DEBIAN_FRONTEND: noninteractive
-      run: |
-        # 移除 firefox 过渡包 + snapd，避免安装 firefox snap 时连不上商店卡住 30 分钟（与编译无关）
-        sudo systemctl stop snapd.service snapd.socket 2>/dev/null || true
-        sudo systemctl disable snapd.service snapd.socket 2>/dev/null || true
-        sudo systemctl mask snapd.service snapd.socket 2>/dev/null || true
-        sudo pkill -9 snapd 2>/dev/null || true
-        sudo apt-get purge -y firefox snapd 2>/dev/null || true
-        sudo rm -f /usr/bin/snap /snap/bin/firefox 2>/dev/null || true
-        sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-        sudo docker image prune --all --force
-        sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_environment.sh)'
-        sudo -E apt-get -qq autoremove --purge
-        sudo -E apt-get -qq clean
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-        . "$HOME/.cargo/env"
-        rustup target add aarch64-unknown-linux-musl
-        sudo timedatectl set-timezone "$TZ"
-        sudo mkdir -p /workdir
-        sudo chown $USER:$GROUPS /workdir
+      - name: Initialization environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # 移除 firefox 过渡包 + snapd，避免安装 firefox snap 时连不上商店卡住 30 分钟
+          sudo systemctl stop snapd.service snapd.socket 2>/dev/null || true
+          sudo systemctl disable snapd.service snapd.socket 2>/dev/null || true
+          sudo systemctl mask snapd.service snapd.socket 2>/dev/null || true
+          sudo pkill -9 snapd 2>/dev/null || true
+          sudo apt-get purge -y firefox snapd 2>/dev/null || true
+          sudo rm -f /usr/bin/snap /snap/bin/firefox 2>/dev/null || true
+          sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+          sudo -E apt-get -qq autoremove --purge
+          sudo -E apt-get -qq clean
+          # 已移除纯 Rust 的 openwrt-fttr，注释掉 rustup 以节省编译时间；如需可取消注释
+          # curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          # . "$HOME/.cargo/env"
+          # rustup target add aarch64-unknown-linux-musl
+          sudo timedatectl set-timezone "$TZ"
+          sudo mkdir -p /workdir
+          sudo chown $USER:$GROUPS /workdir
 
-    - name: Clone source code
-      working-directory: /workdir
-      run: |
-        df -hT $PWD
-        git clone $REPO_URL -b $REPO_BRANCH openwrt
-        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
+      - name: Clone source code
+        working-directory: /workdir
+        run: |
+          df -hT $PWD
+          git clone $REPO_URL -b $REPO_BRANCH openwrt
+          ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
 
-    - name: Load custom feeds
-      run: |
-        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
-        chmod +x $DIY_P1_SH
-        cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P1_SH
+      - name: Load custom feeds
+        run: |
+          [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
+          if [ -e $DIY_P1_SH ]; then
+            chmod +x $DIY_P1_SH
+            cd openwrt
+            $GITHUB_WORKSPACE/$DIY_P1_SH
+          fi
 
-    - name: Update feeds
-      run: cd openwrt && ./scripts/feeds update -a
+      - name: Update feeds
+        run: cd openwrt && ./scripts/feeds update -a
 
-    - name: Install feeds
-      run: cd openwrt && ./scripts/feeds install -a
+      - name: Install feeds
+        run: cd openwrt && ./scripts/feeds install -a
 
-    - name: Load custom configuration
-      run: |
-        [ -e files ] && mv files openwrt/files
-        [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
-        chmod +x $DIY_P2_SH
-        cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P2_SH
+      - name: Load custom configuration
+        run: |
+          [ -e files ] && mv files openwrt/files
+          [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
+          if [ -e $DIY_P2_SH ]; then
+            chmod +x $DIY_P2_SH
+            cd openwrt
+            $GITHUB_WORKSPACE/$DIY_P2_SH
+          fi
 
-    - name: Download package
-      id: package
-      run: |
-        cd openwrt
-        make defconfig
-        make download -j8
-        find dl -size -1024c -exec ls -l {} \;
-        find dl -size -1024c -exec rm -f {} \;
+      - name: Generate defconfig and trim sing-box
+        run: |
+          cd openwrt
+          make defconfig
 
-    - name: Compile the firmware
-      id: compile
-      run: |
-       cd openwrt
-       echo -e "$(nproc) thread compile"
-       make -j$(nproc) || make -j1 || make -j1 V=s
-       echo "status=success" >> $GITHUB_OUTPUT
-       grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
-       # 只取第一行，去掉换行，避免多行写入GITHUB_ENV
-       DEVICE=$(head -n1 DEVICE_NAME | tr -d '\n')
-       if [ -n "$DEVICE" ]; then
-       echo "DEVICE_NAME=_$DEVICE" >> $GITHUB_ENV
-       fi
-       echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+          # 1. 精准清理 .config 中不需要的 sing-box 选项
+          for opt in \
+            CONFIG_SING_BOX_TINY_BUILD_CLASH_API \
+            CONFIG_SING_BOX_TINY_BUILD_WIREGUARD \
+            CONFIG_SING_BOX_BUILD_ACME \
+            CONFIG_SING_BOX_BUILD_DHCP \
+            CONFIG_SING_BOX_BUILD_ECH \
+            CONFIG_SING_BOX_BUILD_EMBEDDED_TOR \
+            CONFIG_SING_BOX_BUILD_TAILSCALE \
+            CONFIG_SING_BOX_BUILD_V2RAY_API; do
+            sed -i "s/^${opt}=y/# ${opt} is not set/g" .config || true
+          done
 
+          # 2. 强制确保保留目标 4 项（TUN + Hy2/TUIC + Reality + NaiveProxy）
+          for opt in \
+            CONFIG_SING_BOX_TINY_BUILD_GVISOR \
+            CONFIG_SING_BOX_TINY_BUILD_QUIC \
+            CONFIG_SING_BOX_TINY_BUILD_UTLS \
+            CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND; do
+            sed -i "s/^# ${opt} is not set/${opt}=y/g" .config || true
+            grep -q "^${opt}=y" .config || echo "${opt}=y" >> .config
+          done
 
-    - name: Check space usage
-      if: (!cancelled())
-      run: df -hT
+          # 3. 刷新依赖并打印最终 sing-box 配置与 Makefile TAGS 供日志核对
+          make defconfig
+          echo "===== Final SING_BOX options in .config ====="
+          grep -E "CONFIG_SING_BOX" .config || true
+          SB_MK=$(find package feeds -name "Makefile" -path "*/sing-box/Makefile" 2>/dev/null | head -n 1)
+          if [ -n "$SB_MK" ]; then
+            echo "===== Found sing-box Makefile: $SB_MK ====="
+            grep -nE "TAGS|with_" "$SB_MK" | head -n 40 || true
+          fi
 
-    - name: Upload bin directory
-      uses: actions/upload-artifact@main
-      if: steps.compile.outputs.status == 'success' && env.UPLOAD_BIN_DIR == 'true'
-      with:
-        name: OpenWrt_bin${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
-        path: openwrt/bin
+      - name: Download package
+        id: package
+        run: |
+          cd openwrt
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
 
-    - name: Organize files
-      id: organize
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
-      run: |
-        cd openwrt/bin/targets/*/*
-        rm -rf packages
-        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
-        echo "status=success" >> $GITHUB_OUTPUT
+      - name: Compile the firmware
+        id: compile
+        run: |
+          cd openwrt
+          echo -e "$(nproc) thread compile"
+          make -j$(nproc) || make -j1 || make -j1 V=s
+          echo "status=success" >> $GITHUB_OUTPUT
+          grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
+          DEVICE=$(head -n1 DEVICE_NAME | tr -d '\n')
+          if [ -n "$DEVICE" ]; then
+            echo "DEVICE_NAME=_$DEVICE" >> $GITHUB_ENV
+          fi
+          echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
 
-    - name: Upload firmware directory
-      uses: actions/upload-artifact@main
-      if: steps.organize.outputs.status == 'success' && !cancelled()
-      with:
-        name: OpenWrt_firmware${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
-        path: ${{ env.FIRMWARE }}
+      - name: Check space usage
+        if: (!cancelled())
+        run: df -hT
 
-    - name: Generate release tag
-      id: tag
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
-      run: |
-        echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
-        touch release.txt
-        [ ${UPLOAD_GOFILE} = true && ${{ steps.gofile.outputs.url }} ] && echo "🔗 [GoFile](${{ steps.gofile.outputs.url }})" >> release.txt
-        echo "status=success" >> $GITHUB_OUTPUT
+      - name: Upload bin directory
+        uses: actions/upload-artifact@main
+        if: steps.compile.outputs.status == 'success' && env.UPLOAD_BIN_DIR == 'true'
+        with:
+          name: OpenWrt_bin${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
+          path: openwrt/bin
 
-    - name: Upload firmware to release
-      uses: softprops/action-gh-release@v2
-      if: steps.tag.outputs.status == 'success' && !cancelled()
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ steps.tag.outputs.release_tag }}
-        body_path: release.txt
-        files: ${{ env.FIRMWARE }}/*
+      - name: Organize files
+        id: organize
+        if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+        run: |
+          cd openwrt/bin/targets/*/*
+          rm -rf packages
+          echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+          echo "status=success" >> $GITHUB_OUTPUT
 
-    - name: Delete workflow runs
-      uses: Mattraks/delete-workflow-runs@main
-      with:
-        retain_days: 0
-        keep_minimum_runs: 2
+      - name: Upload firmware directory
+        uses: actions/upload-artifact@main
+        if: steps.organize.outputs.status == 'success' && !cancelled()
+        with:
+          name: OpenWrt_firmware${{ env.DEVICE_NAME }}${{ env.FILE_DATE }}
+          path: ${{ env.FIRMWARE }}
 
-    - name: Remove old Releases
-      uses: dev-drprasad/delete-older-releases@master
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
-      with:
-        keep_latest: 20
-        delete_tags: true
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate release tag
+        id: tag
+        if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+        run: |
+          echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+          touch release.txt
+          echo "status=success" >> $GITHUB_OUTPUT
+
+      - name: Upload firmware to release
+        uses: softprops/action-gh-release@v2
+        if: steps.tag.outputs.status == 'success' && !cancelled()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          body_path: release.txt
+          files: ${{ env.FIRMWARE }}/*
+
+      - name: Delete workflow runs
+        uses: Mattraks/delete-workflow-runs@main
+        with:
+          retain_days: 0
+          keep_minimum_runs: 2
+
+      - name: Remove old Releases
+        uses: dev-drprasad/delete-older-releases@master
+        if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+        with:
+          keep_latest: 20
+          delete_tags: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
