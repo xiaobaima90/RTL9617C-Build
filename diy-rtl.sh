@@ -18,6 +18,5 @@
 echo 'src-git helloworld https://github.com/fw876/helloworld' >>feeds.conf.default
 #echo 'src-git passwall https://github.com/xiaorouji/openwrt-passwall' >>feeds.conf.default
 
-# Add luci-theme-vantage
-git clone https://github.com/anothaDev/luci-theme-vantage package/luci-theme-vantage
+
 
