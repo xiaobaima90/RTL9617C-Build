@@ -127,7 +127,7 @@ jobs:
           SB_MK="feeds/packages/net/sing-box/Makefile"
           if [ -f "$SB_MK" ]; then
             echo "===== Patching $SB_MK (original sing-box, remove unused tags & naive/libcronet) ====="
-            # 精准删除完整版 sing-box 的多余 tag 行，绝不误删 ifneq/endif
+            # 1. 精准删除完整版 sing-box 的多余 tag 行，绝不误删 ifneq/endif
             sed -i \
               -e '/^[[:space:]]*with_acme[[:space:]]*\\$/d' \
               -e '/^[[:space:]]*with_clash_api[[:space:]]*\\$/d' \
@@ -140,19 +140,28 @@ jobs:
               -e '/^[[:space:]]*with_wireguard[[:space:]]*\\$/d' \
               -e '/CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND.*with_naive_outbound/d' \
               "$SB_MK"
+
+            # 2. 移除 DEPENDS 中的 libcronet 依赖，并将 SING_BOX_BUILD_NAIVE_OUTBOUND 默认值改为 n
+            sed -i 's/+[^[:space:]]*libcronet//g' "$SB_MK"
+            sed -i '/config SING_BOX_BUILD_NAIVE_OUTBOUND/,/^$/ s/default y/default n/' "$SB_MK"
           else
             echo "Warning: $SB_MK not found!"
           fi
 
-          # 确保 .config 中关闭 naive_outbound 与 libcronet，不启用 sing-box-tiny
-          sed -i 's/^CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=y/# CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND is not set/g' .config || true
-          sed -i 's/^CONFIG_PACKAGE_libcronet=y/# CONFIG_PACKAGE_libcronet is not set/g' .config || true
-          sed -i 's/^CONFIG_PACKAGE_sing-box-tiny=y/# CONFIG_PACKAGE_sing-box-tiny is not set/g' .config || true
+          # 3. 在 .config 中强制关闭 naive_outbound 与 libcronet，不启用 sing-box-tiny
+          sed -i '/^CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=/d' .config || true
+          sed -i '/^CONFIG_PACKAGE_libcronet=/d' .config || true
+          sed -i '/^CONFIG_PACKAGE_sing-box-tiny=/d' .config || true
+          echo '# CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND is not set' >> .config
+          echo '# CONFIG_PACKAGE_libcronet is not set' >> .config
+          echo '# CONFIG_PACKAGE_sing-box-tiny is not set' >> .config
 
           make defconfig
 
           echo "===== Verify sing-box Makefile remaining TAGS ====="
           grep -nE "TAGS|with_" "$SB_MK" || true
+          echo "===== Verify libcronet removed from Makefile ====="
+          grep -n "libcronet" "$SB_MK" || echo "libcronet cleanly removed from Makefile"
           echo "===== Verify SING_BOX / libcronet in .config ====="
           grep -E "CONFIG_PACKAGE_sing-box|NAIVE_OUTBOUND|libcronet" .config || true
 
