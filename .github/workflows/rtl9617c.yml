@@ -124,40 +124,37 @@ jobs:
       - name: Generate defconfig and trim sing-box
         run: |
           cd openwrt
-          make defconfig
-
-          # 1. 精准清理 .config 中不需要的 sing-box 选项（已移除 NAIVE_OUTBOUND / libcronet）
-          for opt in \
-            CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND \
-            CONFIG_SING_BOX_TINY_BUILD_CLASH_API \
-            CONFIG_SING_BOX_TINY_BUILD_WIREGUARD \
-            CONFIG_SING_BOX_BUILD_ACME \
-            CONFIG_SING_BOX_BUILD_DHCP \
-            CONFIG_SING_BOX_BUILD_ECH \
-            CONFIG_SING_BOX_BUILD_EMBEDDED_TOR \
-            CONFIG_SING_BOX_BUILD_TAILSCALE \
-            CONFIG_SING_BOX_BUILD_V2RAY_API; do
-            sed -i "s/^${opt}=y/# ${opt} is not set/g" .config || true
-          done
-
-          # 2. 强制确保保留目标 3 项（TUN + Hy2/TUIC + Reality），保证 Redirect TCP + Tun UDP 与 Tun TCP/UDP 均可用
-          for opt in \
-            CONFIG_SING_BOX_TINY_BUILD_GVISOR \
-            CONFIG_SING_BOX_TINY_BUILD_QUIC \
-            CONFIG_SING_BOX_TINY_BUILD_UTLS; do
-            sed -i "s/^# ${opt} is not set/${opt}=y/g" .config || true
-            grep -q "^${opt}=y" .config || echo "${opt}=y" >> .config
-          done
-
-          # 3. 刷新依赖并打印最终 sing-box 配置与 Makefile TAGS 供日志核对
-          make defconfig
-          echo "===== Final SING_BOX options in .config ====="
-          grep -E "CONFIG_SING_BOX" .config || true
-          SB_MK=$(find package feeds -name "Makefile" -path "*/sing-box/Makefile" 2>/dev/null | head -n 1)
-          if [ -n "$SB_MK" ]; then
-            echo "===== Found sing-box Makefile: $SB_MK ====="
-            grep -nE "TAGS|with_" "$SB_MK" | head -n 40 || true
+          SB_MK="feeds/packages/net/sing-box/Makefile"
+          if [ -f "$SB_MK" ]; then
+            echo "===== Patching $SB_MK (original sing-box, remove unused tags & naive/libcronet) ====="
+            # 直接移除不需要的 tag，仅保留 with_gvisor / with_quic / with_utls
+            sed -i \
+              -e '/with_acme/d' \
+              -e '/with_clash_api/d' \
+              -e '/with_cloudflared/d' \
+              -e '/with_dhcp/d' \
+              -e '/with_naive_outbound/d' \
+              -e '/with_openconnect/d' \
+              -e '/with_openvpn/d' \
+              -e '/with_tailscale/d' \
+              -e '/with_usbip/d' \
+              -e '/with_wireguard/d' \
+              "$SB_MK"
+          else
+            echo "Warning: $SB_MK not found!"
           fi
+
+          # 确保 .config 中关闭 naive_outbound 与 libcronet，不启用 sing-box-tiny
+          sed -i 's/^CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND=y/# CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND is not set/g' .config || true
+          sed -i 's/^CONFIG_PACKAGE_libcronet=y/# CONFIG_PACKAGE_libcronet is not set/g' .config || true
+          sed -i 's/^CONFIG_PACKAGE_sing-box-tiny=y/# CONFIG_PACKAGE_sing-box-tiny is not set/g' .config || true
+
+          make defconfig
+
+          echo "===== Verify sing-box Makefile remaining TAGS ====="
+          grep -nE "TAGS|with_" "$SB_MK" || true
+          echo "===== Verify SING_BOX / libcronet in .config ====="
+          grep -E "CONFIG_PACKAGE_sing-box|NAIVE_OUTBOUND|libcronet" .config || true
 
       - name: Download package
         id: package
