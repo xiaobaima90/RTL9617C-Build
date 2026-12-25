@@ -127,18 +127,18 @@ jobs:
           SB_MK="feeds/packages/net/sing-box/Makefile"
           if [ -f "$SB_MK" ]; then
             echo "===== Patching $SB_MK (original sing-box, remove unused tags & naive/libcronet) ====="
-            # 直接移除不需要的 tag，仅保留 with_gvisor / with_quic / with_utls
+            # 精准删除完整版 sing-box 的多余 tag 行，绝不误删 ifneq/endif
             sed -i \
-              -e '/with_acme/d' \
-              -e '/with_clash_api/d' \
-              -e '/with_cloudflared/d' \
-              -e '/with_dhcp/d' \
-              -e '/with_naive_outbound/d' \
-              -e '/with_openconnect/d' \
-              -e '/with_openvpn/d' \
-              -e '/with_tailscale/d' \
-              -e '/with_usbip/d' \
-              -e '/with_wireguard/d' \
+              -e '/^[[:space:]]*with_acme[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_clash_api[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_cloudflared[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_dhcp[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_openconnect[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_openvpn[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_tailscale[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_usbip[[:space:]]*\\$/d' \
+              -e '/^[[:space:]]*with_wireguard[[:space:]]*\\$/d' \
+              -e '/CONFIG_SING_BOX_BUILD_NAIVE_OUTBOUND.*with_naive_outbound/d' \
               "$SB_MK"
           else
             echo "Warning: $SB_MK not found!"
