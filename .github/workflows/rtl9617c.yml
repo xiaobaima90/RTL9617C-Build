@@ -134,6 +134,7 @@ jobs:
             cat << 'INNER' > /sbin/cpuinfo
           #!/bin/sh
           base="$(/sbin/cpuinfo.orig 2>/dev/null)"
+          sep="$(printf '\302\240\302\240\302\240\302\240')"
           extra=""
 
           if [ -r /sys/kernel/rtl9617c_pe/pe_clk_hz ]; then
@@ -154,10 +155,10 @@ jobs:
               }
             }
           }' /sys/kernel/debug/rtl9617c-pon/optical 2>/dev/null)"
-          [ -n "$pon" ] && extra="${extra:+$extra, }PON $pon"
+          [ -n "$pon" ] && extra="${extra:+$extra$sep}PON $pon"
 
           if [ -n "$extra" ]; then
-            printf "%s %s\n" "$base" "$extra"
+            printf "%s%s%s\n" "$base" "$sep" "$extra"
           else
             printf "%s\n" "$base"
           fi
