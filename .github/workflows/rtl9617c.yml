@@ -121,13 +121,13 @@ jobs:
           EOF
           echo "Injected files/etc/config/argon successfully."
 
-      - name: Customize LuCI overview (PE, PON)
+      - name: Customize LuCI overview (WiFi, PON)
         run: |
           cd openwrt
           mkdir -p files/etc/uci-defaults
           cat << 'EOF' > files/etc/uci-defaults/99-cpuinfo-pe-pon
           #!/bin/sh
-          # 仅包裹 /sbin/cpuinfo，在概览页「架构」行追加实时读取的 PE 频率与 PON 温度
+          # 仅包裹 /sbin/cpuinfo，在概览页「架构」行追加实时读取的 Wi-Fi 温度（按 iw dev 频段动态匹配）与 PON 温度
           # 不修改 10_system.js 与 /etc/openwrt_release，目标平台保留真实读取值 taurus/generic
           if [ -x /sbin/cpuinfo ] && [ ! -e /sbin/cpuinfo.orig ]; then
             mv /sbin/cpuinfo /sbin/cpuinfo.orig
@@ -137,12 +137,36 @@ jobs:
           sep="$(printf '\302\240\302\240\302\240\302\240')"
           extra=""
 
-          if [ -r /sys/kernel/rtl9617c_pe/pe_clk_hz ]; then
-            pe="$(awk '{printf "%dMHz", ($1+500000)/1000000}' /sys/kernel/rtl9617c_pe/pe_clk_hz 2>/dev/null)"
-          else
-            pe="$(awk '$1=="mux_pe"{printf "%dMHz", ($5+500000)/1000000; exit}' /sys/kernel/debug/clk/clk_summary 2>/dev/null)"
+          w24=""
+          w5g=""
+          if command -v iw >/dev/null 2>&1; then
+            for entry in $(iw dev 2>/dev/null | awk '
+              /^phy#[0-9]+/ { phy = substr($1, 5) }
+              /channel [0-9]+ \([0-9]+ MHz\)/ {
+                freq = $3
+                gsub(/[()]/, "", freq)
+                freq += 0
+                if (freq >= 2400 && freq < 2500 && !seen24) {
+                  print "24:" phy
+                  seen24 = 1
+                } else if (freq >= 4900 && freq < 5900 && !seen5g) {
+                  print "5g:" phy
+                  seen5g = 1
+                }
+              }
+            '); do
+              band="${entry%%:*}"
+              phy="${entry#*:}"
+              temp="$(sed -n 's/^max:.*(~\([0-9]*\)C).*/\1/p' "/sys/kernel/debug/ieee80211/phy${phy}/rtw89/thermal" 2>/dev/null)"
+              [ -z "$temp" ] && continue
+              case "$band" in
+                24) w24="$temp" ;;
+                5g) w5g="$temp" ;;
+              esac
+            done
           fi
-          [ -n "$pe" ] && extra="PE x2 $pe"
+          [ -n "$w24" ] && extra="2.4G ${w24}°C"
+          [ -n "$w5g" ] && extra="${extra:+$extra$sep}5G ${w5g}°C"
 
           pon="$(awk '{
             for (i=1; i<=NF; i++) {
